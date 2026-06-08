@@ -1,0 +1,4 @@
+node_modules/
+dist/
+talk.pdf
+.DS_Store

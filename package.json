@@ -1,0 +1,17 @@
+{
+  "name": "the-point-of-no-return-talk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "slides": "slidev slides.md",
+    "dev": "slidev --open slides.md",
+    "build": "slidev build slides.md",
+    "export": "slidev export slides.md --output talk.pdf",
+    "trampoline": "npx http-server"
+  },
+  "devDependencies": {
+    "@slidev/cli": "^52.16.0",
+    "@slidev/theme-default": "^0.25.0",
+    "playwright-chromium": "^1.60.0"
+  }
+}

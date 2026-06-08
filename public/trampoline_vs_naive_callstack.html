@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trampoline vs Naive Call Stack</title>
+  <style>
+    :root {
+      --color-text-secondary: #64748b;
+      --color-background-secondary: #f1f5f9;
+      --color-border-danger: #ef4444;
+      --color-text-danger: #b91c1c;
+      --color-background-info: #dbeafe;
+      --color-text-info: #1d4ed8;
+      --color-border-info: #93c5fd;
+      --border-radius-lg: 14px;
+      --border-radius-md: 10px;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      color: #0f172a;
+      background: #ffffff;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      background: #ffffff;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    input[type="range"] {
+      accent-color: #334155;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border-width: 0;
+    }
+  </style>
+</head>
+<body>
+
+<div style="padding: 0;">
+  <h2 class="sr-only">Side-by-side animation comparing naive recursion, whose call stack grows one frame per step until overflow, against a trampoline that returns to a flat driver loop after every step so the stack never exceeds one frame.</h2>
+
+  <div style="display:flex; gap:12px; margin-bottom:1.25rem; flex-wrap:wrap;">
+    <button id="run" style="flex:1; min-width:120px;">Run both</button>
+    <button id="reset" style="flex:0 0 auto;">Reset</button>
+    <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:160px;">
+      <label style="font-size:13px; color:var(--color-text-secondary);">n</label>
+      <input type="range" id="n" min="3" max="8" value="6" step="1" style="flex:1;" />
+      <span id="nout" style="font-size:13px; font-weight:500; min-width:14px;">6</span>
+ </div>
+
+</body>
+</html>
+  </div>
+
+  <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px;">
+
+    <div>
+      <div style="display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px;">
+        <span style="font-size:14px; font-weight:500;">naive recursion</span>
+        <span id="d1" style="font-size:12px; color:var(--color-text-secondary);">depth 0</span>
+      </div>
+      <div id="stack1" style="position:relative; height:300px; background:var(--color-background-secondary); border-radius:var(--border-radius-lg); display:flex; flex-direction:column-reverse; justify-content:flex-start; padding:8px; gap:4px; overflow:hidden;">
+        <div id="ceiling1" style="position:absolute; top:8px; left:8px; right:8px; border-top:2px dashed var(--color-border-danger); text-align:right; font-size:11px; color:var(--color-text-danger); padding-top:2px;">stack limit</div>
+      </div>
+      <p id="msg1" style="font-size:12px; color:var(--color-text-secondary); margin:8px 0 0; min-height:32px;">grows one frame per call — never returns until the bottom is hit.</p>
+    </div>
+
+    <div>
+      <div style="display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px;">
+        <span style="font-size:14px; font-weight:500;">trampolined</span>
+        <span id="d2" style="font-size:12px; color:var(--color-text-secondary);">depth 0</span>
+      </div>
+      <div id="stack2" style="position:relative; height:300px; background:var(--color-background-secondary); border-radius:var(--border-radius-lg); display:flex; flex-direction:column-reverse; justify-content:flex-start; padding:8px; gap:4px; overflow:hidden;">
+        <div id="driver" style="background:var(--color-background-info); color:var(--color-text-info); font-size:12px; font-weight:500; padding:8px 10px; border-radius:var(--border-radius-md); text-align:center;">driver loop (always present)</div>
+      </div>
+      <p id="msg2" style="font-size:12px; color:var(--color-text-secondary); margin:8px 0 0; min-height:32px;">bounces: one frame up, back down to the loop, repeat — flat forever.</p>
+    </div>
+
+  </div>
+
+<script>
+(function(){
+  var N = 6;
+  var running = false;
+  var stack1 = document.getElementById('stack1');
+  var stack2 = document.getElementById('stack2');
+  var d1 = document.getElementById('d1'), d2 = document.getElementById('d2');
+  var msg1 = document.getElementById('msg1'), msg2 = document.getElementById('msg2');
+  var runBtn = document.getElementById('run'), resetBtn = document.getElementById('reset');
+  var nSlider = document.getElementById('n'), nout = document.getElementById('nout');
+  var ceiling1 = document.getElementById('ceiling1');
+  var driver = document.getElementById('driver');
+
+  var FRAME_H = 34;
+
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+
+  function makeFrame(label, ramp){
+    var el = document.createElement('div');
+    el.className = 'frame';
+    el.textContent = label;
+    el.style.cssText = 'background:'+ramp.bg+'; color:'+ramp.fg+'; font-size:12px; font-weight:500; padding:8px 10px; border-radius:var(--border-radius-md); text-align:center; flex:0 0 auto;';
+    return el;
+  }
+  var PURPLE = {bg:'#CECBF6', fg:'#26215C'};
+  var GREEN  = {bg:'#9FE1CB', fg:'#04342C'};
+  var RED    = {bg:'#F7C1C1', fg:'#501313'};
+
+  function clearStacks(){
+    Array.prototype.slice.call(stack1.querySelectorAll('.frame')).forEach(function(f){ f.remove(); });
+    Array.prototype.slice.call(stack2.querySelectorAll('.frame')).forEach(function(f){ f.remove(); });
+    d1.textContent = 'depth 0'; d2.textContent = 'depth 0';
+    msg1.textContent = 'grows one frame per call — never returns until the bottom is hit.';
+    msg2.textContent = 'bounces: one frame up, back down to the loop, repeat — flat forever.';
+  }
+
+  async function runNaive(){
+    var frames = [];
+    for (var i = N; i >= 1; i--){
+      var f = makeFrame('sumTo(' + i + ')', PURPLE);
+      stack1.appendChild(f);
+      frames.push(f);
+      d1.textContent = 'depth ' + frames.length;
+      msg1.textContent = 'call sumTo(' + i + ') — frame pushed, waiting on the next.';
+      await sleep(420);
+    }
+    var f0 = makeFrame('sumTo(0) → base', GREEN);
+    stack1.appendChild(f0);
+    frames.push(f0);
+    d1.textContent = 'depth ' + frames.length;
+    msg1.textContent = 'base case reached — now every frame returns, top to bottom.';
+    await sleep(600);
+    for (var j = frames.length - 1; j >= 0; j--){
+      frames[j].style.background = GREEN.bg;
+      frames[j].style.color = GREEN.fg;
+      await sleep(160);
+      frames[j].remove();
+      d1.textContent = 'depth ' + j;
+    }
+    msg1.textContent = 'done — but it held ' + (N+1) + ' frames at peak. Scale n up and this overflows.';
+  }
+
+  async function runTrampoline(){
+    for (var i = N; i >= 1; i--){
+      var f = makeFrame('sumStep(' + i + ') → thunk', PURPLE);
+      stack2.appendChild(f);
+      d2.textContent = 'depth 1';
+      msg2.textContent = 'sumStep(' + i + ') runs, returns a thunk — one frame up.';
+      await sleep(300);
+      f.style.background = GREEN.bg;
+      f.style.color = GREEN.fg;
+      f.textContent = 'returns to loop';
+      await sleep(220);
+      f.remove();
+      d2.textContent = 'depth 0';
+      driver.style.outline = '2px solid var(--color-border-info)';
+      msg2.textContent = 'thunk returned to driver — back down to depth 0. Bounce.';
+      await sleep(220);
+      driver.style.outline = 'none';
+    }
+    var fb = makeFrame('sumStep(0) → 21', GREEN);
+    stack2.appendChild(fb);
+    d2.textContent = 'depth 1';
+    msg2.textContent = 'base case returns the value — peak depth was 1 the whole time.';
+    await sleep(600);
+    fb.remove();
+    d2.textContent = 'depth 0';
+  }
+
+  async function run(){
+    if (running) return;
+    running = true;
+    runBtn.disabled = true;
+    clearStacks();
+    await Promise.all([runNaive(), runTrampoline()]);
+    running = false;
+    runBtn.disabled = false;
+  }
+
+  function updateCeiling(){
+    var maxFrames = Math.floor((300 - 16) / (FRAME_H + 4));
+    if (N + 1 >= maxFrames){
+      ceiling1.style.display = 'block';
+    } else {
+      ceiling1.style.display = 'block';
+    }
+  }
+
+  runBtn.addEventListener('click', run);
+  resetBtn.addEventListener('click', function(){ if(!running) clearStacks(); });
+  nSlider.addEventListener('input', function(){
+    N = parseInt(nSlider.value, 10);
+    nout.textContent = N;
+    if (!running) clearStacks();
+  });
+})();
+</script>
+</div>
